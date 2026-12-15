@@ -1,0 +1,7 @@
+*.fasl
+*~
+__pycache__/
+.venv/
+wrapper.so
+actr7.x/
+tests/

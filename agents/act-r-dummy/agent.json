@@ -1,0 +1,15 @@
+{
+  "name": "ACT-R dummy",
+  "command": "sbcl",
+  "args": [
+    "--load",
+    "${GEOMATES_ACTR_HOME}/load-act-r.lisp",
+    "--load",
+    "act-r-experiment.lisp",
+    "--eval",
+    "(load-act-r-model \"model-dummy.lisp\")"
+  ],
+  "requires": [
+    "${GEOMATES_ACTR_HOME}/load-act-r.lisp"
+  ]
+}

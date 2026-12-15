@@ -1,0 +1,26 @@
+{
+  "name": "ACT-R BFS Agent",
+  "command": "sbcl",
+  "args": [
+    "--load",
+    "${GEOMATES_ACTR_HOME}/load-act-r.lisp",
+    "--load",
+    "act-r-experiment.lisp",
+    "--eval",
+    "(load-act-r-model \"model-bfs.lisp\")"
+  ],
+  "sidecars": [
+    {
+      "command": "${GEOMATES_PYTHON}",
+      "args": [
+        "-u",
+        "generic_actr.py"
+      ]
+    }
+  ],
+  "requires": [
+    "${GEOMATES_ACTR_HOME}/load-act-r.lisp",
+    "generic_actr.py",
+    "bfs_handlers.py"
+  ]
+}

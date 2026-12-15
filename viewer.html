@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="en-US">
+
+<head>
+  <meta charset="UTF-8">
+  <title>GeoMates</title>
+  <style>
+    #viewer-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 2fr) 8px minmax(320px, 1fr);
+      gap: 0 12px;
+      align-items: stretch;
+    }
+
+    #viewer-main {
+      min-width: 0;
+    }
+
+    #myCanvas {
+      box-sizing: border-box;
+      width: 100%;
+      height: auto;
+      max-width: 960px;
+    }
+
+    #agent-terminals {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+      height: calc(100vh - 80px);
+      max-height: none;
+      box-sizing: border-box;
+      overflow: auto;
+      padding: 12px;
+      border: 1px solid #bbb;
+    }
+
+    #terminal-splitter {
+      width: 8px;
+      height: calc(100vh - 80px);
+      cursor: col-resize;
+      touch-action: none;
+      user-select: none;
+      background: #ddd;
+      border-radius: 4px;
+    }
+
+    #terminal-splitter:hover,
+    #terminal-splitter:focus-visible {
+      background: #888;
+      outline: 2px solid #555;
+      outline-offset: 1px;
+    }
+
+    #agent-terminals section {
+      min-width: 0;
+    }
+
+    #agent-terminals section>div {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-top: 8px;
+    }
+
+    #agent-terminals pre {
+      box-sizing: border-box;
+      width: 100%;
+      max-width: 100%;
+      height: 320px;
+      min-height: 120px;
+      resize: vertical;
+      overflow: auto;
+      white-space: pre;
+      background: #111;
+      color: #eee;
+      padding: 8px;
+    }
+
+    @media (max-width: 1100px) {
+      #viewer-layout {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 12px;
+      }
+
+      #terminal-splitter {
+        display: none;
+      }
+
+      #agent-terminals {
+        width: 100%;
+        min-width: 0;
+        height: calc(100vh - 80px);
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <h1 align="center">GeoMates</h1>
+  <div id="viewer-layout">
+    <main id="viewer-main">
+      <section id="local-controls">
+        <h2>Agents</h2>
+        <label for="player-one-controller">Agent one controller:</label>
+        <select id="player-one-controller">
+          <option value="human">Human</option>
+        </select>
+        <label for="player-two-controller">Agent two controller:</label>
+        <select id="player-two-controller">
+          <option value="human">Human</option>
+        </select>
+        <button id="reset-game" title="Restart the game server and start the selected players">Start / Restart Game & Agents</button>
+
+        <p id="launcher-status">Connect to the local Python companion to launch agents or use keyboard controls.</p>
+        <p>The server assigns disc and rectangle roles randomly; each connected controller's role is shown over the
+          terminal.</p>
+        <p>Human controls: WASD. When both agents are human, WASD controls the disc and arrow keys control the
+          rectangle.</p>
+      </section>
+      <h4>diamonds collected</h4>
+      rectangle:<div id="drect"></div><br>
+      disc:<div id="ddisc"></div><br>
+      <div class="shape-container">
+        <div id="draw-shapes"></div>
+      </div>
+
+      <canvas id="myCanvas" width="960" height="480" style="border:1px solid black;">
+      </canvas>
+
+      <div class="container">
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <label for="level-number">Select level:</label>
+          <input id="level-number" type="number" min="1" step="1" value="1">
+          <button id="select-level">Go to level</button>
+          <p style="margin: 0;">(invalid level numbers are ignored)</p>
+        </div>
+        <h4>Send message to game server:</h4>
+        <p>reset - GoTo level 1 and reset diamonds collected</p>
+        <p>skip/s - Skip to the next level</p>
+        <p>level N - GoTo level N (N is a number)</p>
+        <p>m disc/rect TEXT - Send plain text to the selected agent (spoofed to look like it comes from the other agent)
+        </p>
+        <input type="text" id="messageInput">
+        <button onclick="sendMessage()">Send</button>
+        <br>
+        <h4>console messages:</h4>
+        <div id="output"></div>
+      </div>
+    </main>
+    <div id="terminal-splitter" role="separator" aria-orientation="vertical" aria-label="Resize terminal pane"
+      aria-valuemin="320" aria-valuenow="38" aria-valuemax="70" tabindex="0"></div>
+    <div id="agent-terminals"></div>
+  </div>
+
+
+  <script>
+    let scale = 12; // scaling of game coordinates to canvas
+
+    function clear_canvas() {
+      const canvas = document.getElementById("myCanvas");
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "white";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+
+    // locates end of object descriptor in string
+    function find_obj_end(desc, start) {
+      let idx = start;
+      while (desc.charAt(idx) != ')') {
+        idx++;
+      }
+      return idx;
+    }
+
+    // (:rect x y width height rotation #diamonds_collected)
+    function draw_rect(desc, idx) {
+      let end_idx = find_obj_end(desc, idx);
+      let args = ((desc.substring(idx, end_idx)).trim()).split(" ");
+      //console.log(args);
+      const canvas = document.getElementById("myCanvas");
+      const ctx = canvas.getContext("2d");
+      let x = scale * parseFloat(args[0]);
+      let y = scale * parseFloat(args[1]);
+      let wr = 0.5 * scale * parseFloat(args[2]); // 'width radius'
+      let hr = 0.5 * scale * parseFloat(args[3]); // 'height radius'
+      let r = parseFloat(args[4]);
+      let cos_r = Math.cos(r);
+      let sin_r = Math.sin(r);
+      ctx.fillStyle = "red";
+      ctx.beginPath();
+      // 4 corner points to be rotated around the center:
+      // (wr, hr) -> (wr, -hr) -> (-wr, -hr) -> (-wr, hr)
+      // rotation matrix:
+      // | cos  -sin |
+      // | sin   cos |
+      ctx.moveTo(x + cos_r * wr - sin_r * hr, y + sin_r * wr + cos_r * hr);
+      ctx.lineTo(x + cos_r * wr + sin_r * hr, y + sin_r * wr - cos_r * hr);
+      ctx.lineTo(x - cos_r * wr + sin_r * hr, y - sin_r * wr - cos_r * hr);
+      ctx.lineTo(x - cos_r * wr - sin_r * hr, y - sin_r * wr + cos_r * hr);
+      ctx.closePath();
+      ctx.fill();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'black';
+      ctx.stroke();
+
+      (document.getElementById('drect')).innerHTML = args[5]; // diamonds collected
+      return end_idx;
+    }
+
+    // (:disc x y radius #diamonds)
+    function draw_disc(desc, idx) {
+      let end_idx = find_obj_end(desc, idx);
+      let args = ((desc.substring(idx, end_idx)).trim()).split(" ");
+      //console.log(args);
+      const canvas = document.getElementById("myCanvas");
+      const ctx = canvas.getContext("2d");
+      let x = parseFloat(args[0]);
+      let y = parseFloat(args[1]);
+      ctx.fillStyle = "yellow";
+      ctx.beginPath();
+      ctx.arc(scale * x, scale * y, scale * parseFloat(args[2]), 0, 2 * Math.PI, false);
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'black';
+      ctx.stroke();
+      //ctx.fillText(args[2],10,10);
+      (document.getElementById('ddisc')).innerHTML = args[3];
+      return end_idx;
+    }
+
+    // (:diamond x y)
+    function draw_diamond(desc, idx) {
+      let end_idx = find_obj_end(desc, idx);
+      let args = ((desc.substring(idx, end_idx)).trim()).split(" ");
+
+      const canvas = document.getElementById("myCanvas");
+      const ctx = canvas.getContext("2d");
+      let x = scale * parseFloat(args[0]);
+      let y = scale * parseFloat(args[1]);
+      ctx.fillStyle = "orange";
+      ctx.beginPath();
+      ctx.moveTo(x, y + scale);
+      ctx.lineTo(x + scale, y);
+      ctx.lineTo(x, y - scale);
+      ctx.lineTo(x - scale, y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'black';
+      ctx.stroke();
+      return end_idx;
+    }
+
+    // (:platform x1 y1 x2 y2)
+    function draw_platform(desc, idx) {
+      let end_idx = find_obj_end(desc, idx);
+      let args = ((desc.substring(idx, end_idx)).trim()).split(" ");
+      const canvas = document.getElementById("myCanvas");
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "black";
+      let x1 = scale * parseFloat(args[0]);
+      let y1 = scale * parseFloat(args[1]);
+      let width = scale * parseFloat(args[2]) - x1;
+      let height = scale * parseFloat(args[3]) - y1;
+      ctx.fillRect(x1, y1, width, height);
+      return end_idx;
+    }
+
+    function draw_scene(scene) {
+      let len = scene.length;
+      clear_canvas();
+      //console.log(scene);
+      let idx = 1; // skip over ovening paranthesis
+      while (idx < len) {
+        let c = scene.charAt(idx);
+        if (c == 'R') { // the rect
+          idx = draw_rect(scene, idx + 4);
+        } else if (c == 'D') {
+          if (scene.charAt(idx + 2) == 'S') {
+            idx = draw_disc(scene, idx + 4);
+          } else {
+            idx = draw_diamond(scene, idx + 7);
+          }
+        } else if (c == 'P') {
+          idx = draw_platform(scene, idx + 8);
+        } else {
+          idx++;
+        }
+      }
+    }
+
+    let socket;
+    let socketReconnectTimer;
+    let socketReconnectDelay = 1000;
+
+    function connectGameSocket() {
+      if (socket && (socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN)) return;
+      if (socketReconnectTimer) {
+        clearTimeout(socketReconnectTimer);
+        socketReconnectTimer = null;
+      }
+      socket = new WebSocket('ws://localhost:8000');
+      const connection = socket;
+      let connected = false;
+
+      connection.onopen = function () {
+        connected = true;
+        socketReconnectDelay = 1000;
+        document.getElementById('output').innerHTML += `<p>Connected to server.</p>`;
+      };
+
+      connection.onmessage = function (event) {
+        draw_scene(event.data);
+      };
+
+      connection.onclose = function () {
+        if (connected) {
+          document.getElementById('output').innerHTML += `<p>Disconnected from server.</p>`;
+          connected = false;
+        }
+        if (socket === connection && !socketReconnectTimer) {
+          socketReconnectTimer = setTimeout(() => {
+            socketReconnectTimer = null;
+            connectGameSocket();
+          }, socketReconnectDelay);
+          socketReconnectDelay = Math.min(socketReconnectDelay * 2, 10000);
+        }
+      };
+    }
+
+    connectGameSocket();
+
+    function sendMessage() {
+      // Get the message input element
+      const messageInput = document.getElementById('messageInput');
+      // Get the value of the message input
+      const message = messageInput.value;
+      // Send the message to the WebSocket server
+      socket.send(message);
+      // Clear the message input
+      messageInput.value = '';
+    }
+
+    const levelNumberInput = document.getElementById('level-number');
+    const selectLevelButton = document.getElementById('select-level');
+    function sendLevelSelection() {
+      const levelNumber = Number(levelNumberInput.value);
+      socket.send(`level ${levelNumber}`);
+    }
+    selectLevelButton.addEventListener('click', sendLevelSelection);
+    levelNumberInput.addEventListener('keydown', event => {
+      if (event.key === 'Enter') sendLevelSelection();
+    });
+
+    const playerOneController = document.getElementById('player-one-controller');
+    const playerTwoController = document.getElementById('player-two-controller');
+    const launcherStatus = document.getElementById('launcher-status');
+    const terminalContainer = document.getElementById('agent-terminals');
+    const terminalSplitter = document.getElementById('terminal-splitter');
+    const viewerLayout = document.getElementById('viewer-layout');
+    let terminalSessions = [];
+    const terminalPanels = new Map();
+
+    function setTerminalPaneWidth(width) {
+      const layoutWidth = viewerLayout.clientWidth;
+      const minimumMainWidth = 320;
+      const minimumTerminalWidth = 320;
+      const splitterAndGapsWidth = 32;
+      const maximumTerminalWidth = Math.min(
+        layoutWidth * 0.7,
+        layoutWidth - minimumMainWidth - splitterAndGapsWidth
+      );
+      const terminalWidth = Math.max(
+        minimumTerminalWidth,
+        Math.min(width, maximumTerminalWidth)
+      );
+      const mainWidth = layoutWidth - terminalWidth - splitterAndGapsWidth;
+      viewerLayout.style.gridTemplateColumns = `${mainWidth}px 8px ${terminalWidth}px`;
+      terminalSplitter.setAttribute('aria-valuenow', String(Math.round(terminalWidth)));
+      terminalSplitter.setAttribute('aria-valuemax', String(Math.floor(maximumTerminalWidth)));
+    }
+
+    terminalSplitter.addEventListener('pointerdown', event => {
+      if (window.matchMedia('(max-width: 1100px)').matches) return;
+      event.preventDefault();
+      terminalSplitter.setPointerCapture(event.pointerId);
+    });
+    terminalSplitter.addEventListener('pointermove', event => {
+      if (!terminalSplitter.hasPointerCapture(event.pointerId)) return;
+      const layoutRect = viewerLayout.getBoundingClientRect();
+      setTerminalPaneWidth(layoutRect.right - event.clientX);
+    });
+    terminalSplitter.addEventListener('keydown', event => {
+      if (window.matchMedia('(max-width: 1100px)').matches) return;
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      const currentWidth = terminalContainer.getBoundingClientRect().width;
+      setTerminalPaneWidth(currentWidth + (event.key === 'ArrowLeft' ? 16 : -16));
+    });
+    window.addEventListener('resize', () => {
+      if (window.matchMedia('(max-width: 1100px)').matches) {
+        viewerLayout.style.removeProperty('grid-template-columns');
+      }
+    });
+
+    async function launcherRequest(path, data) {
+      const response = await fetch(path, {
+        method: data ? 'POST' : 'GET',
+        headers: data ? { 'Content-Type': 'application/json' } : {},
+        body: data ? JSON.stringify(data) : undefined
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(result.error || `Local companion error (${response.status})`);
+      }
+      return result;
+    }
+
+    function addAgentChoices(select, agents) {
+      const selected = select.value;
+      select.replaceChildren(new Option('Human', 'human'));
+      agents.forEach(agent => {
+        const option = new Option(
+          agent.available ? agent.name : `${agent.name} — unavailable`,
+          `agent:${agent.id}`
+        );
+        option.disabled = !agent.available;
+        if (!agent.available) option.title = agent.reason || 'Agent prerequisites are unavailable.';
+        select.add(option);
+      });
+      if ([...select.options].some(option => option.value === selected && !option.disabled)) {
+        select.value = selected;
+      }
+    }
+
+    async function loadAgentProfiles() {
+      const result = await launcherRequest('/api/agents');
+      addAgentChoices(playerOneController, result.agents);
+      addAgentChoices(playerTwoController, result.agents);
+      const unavailable = result.agents.filter(agent => !agent.available);
+      if (unavailable.length) {
+        launcherStatus.textContent = unavailable.map(agent => `${agent.name}: ${agent.reason}`).join(' ');
+      }
+    }
+
+    function updateTerminals(sessions) {
+      terminalSessions = sessions;
+      const activeSessionIds = new Set(sessions.map(session => session.id));
+
+      sessions.forEach((session, index) => {
+        let panel = terminalPanels.get(session.id);
+        if (!panel) {
+          const element = document.createElement('section');
+          const title = document.createElement('h3');
+          const output = document.createElement('pre');
+          output.title = 'Drag the bottom-right corner to resize this terminal.';
+          const controls = document.createElement('div');
+          element.append(title, output, controls);
+          panel = { element, title, output, controls, controlState: '' };
+          terminalPanels.set(session.id, panel);
+        }
+
+        panel.title.textContent = `${session.label}${session.role ? ` (${session.role})` : ''} — ${session.status}`;
+
+        const outputScrollTop = panel.output.scrollTop;
+        const outputWasAtBottom = panel.output.scrollHeight - outputScrollTop - panel.output.clientHeight < 24;
+        panel.output.textContent = session.output || session.error || '';
+
+        const controlState = `${session.kind}:${session.status}`;
+        if (panel.controlState !== controlState) {
+          panel.controls.replaceChildren();
+          if (session.kind === 'agent' && session.status === 'running') {
+            const input = document.createElement('input');
+            input.type = 'text';
+            input.placeholder = 'Type into this agent terminal and press Enter';
+            const send = document.createElement('button');
+            send.textContent = 'Send';
+            send.title = 'Send the text in the terminal input to this agent.';
+            const submitInput = async () => {
+              if (!input.value) return;
+              try {
+                await launcherRequest('/api/terminal/input', {
+                  id: session.id,
+                  text: `${input.value}\n`
+                });
+                input.value = '';
+              } catch (error) {
+                launcherStatus.textContent = error.message;
+              }
+            };
+            input.addEventListener('keydown', event => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                submitInput();
+              }
+            });
+            send.addEventListener('click', submitInput);
+            panel.controls.append(input, send);
+
+            const debugView = document.createElement('button');
+            debugView.textContent = 'Open ACT-R debug view';
+            debugView.title = 'Start the ACT-R GUI Environment. Do this before starting the ACT-R agent.';
+            debugView.addEventListener('click', () => sendAgentCommand(session.id, '(run-environment)'));
+            const startAgent = document.createElement('button');
+            startAgent.textContent = 'Start ACT-R agent';
+            startAgent.title = 'Run (geomates-experiment) in this ACT-R REPL to start the agent.';
+            startAgent.addEventListener('click', () => sendAgentCommand(session.id, '(geomates-experiment)'));
+            panel.controls.append(debugView, startAgent);
+          }
+          if (session.kind === 'agent' || session.kind === 'human') {
+            const stop = document.createElement('button');
+            stop.textContent = 'Stop';
+            stop.title = 'Stop this agent session.';
+            stop.addEventListener('click', async () => {
+              try {
+                await launcherRequest('/api/stop', { id: session.id });
+                await refreshLauncherState();
+              } catch (error) {
+                launcherStatus.textContent = error.message;
+              }
+            });
+            panel.controls.appendChild(stop);
+          }
+          panel.controlState = controlState;
+        }
+
+        if (terminalContainer.children[index] !== panel.element) {
+          terminalContainer.insertBefore(panel.element, terminalContainer.children[index] || null);
+        }
+        if (outputWasAtBottom) {
+          panel.output.scrollTop = panel.output.scrollHeight;
+        } else {
+          panel.output.scrollTop = outputScrollTop;
+        }
+      });
+
+      terminalPanels.forEach((panel, sessionId) => {
+        if (!activeSessionIds.has(sessionId)) {
+          panel.element.remove();
+          terminalPanels.delete(sessionId);
+        }
+      });
+    }
+
+    async function refreshLauncherState() {
+      const result = await launcherRequest('/api/state');
+      updateTerminals(result.sessions);
+    }
+
+    async function sendAgentCommand(sessionId, command) {
+      try {
+        await launcherRequest('/api/terminal/input', {
+          id: sessionId,
+          text: `${command}\n`
+        });
+      } catch (error) {
+        launcherStatus.textContent = error.message;
+      }
+    }
+
+    const resetButton = document.getElementById('reset-game');
+    resetButton.addEventListener('click', async () => {
+      resetButton.disabled = true;
+      launcherStatus.textContent = 'Starting the game server and selected players...';
+      try {
+        await launcherRequest('/api/reset', {
+          players: [playerOneController.value, playerTwoController.value]
+        });
+        launcherStatus.textContent = 'Game server and selected players are ready.';
+        await refreshLauncherState();
+        connectGameSocket();
+      } catch (error) {
+        launcherStatus.textContent = error.message;
+      } finally {
+        resetButton.disabled = false;
+      }
+    });
+
+    const humanControlInterval = 100;
+    let lastHumanControlAt = 0;
+
+    document.addEventListener('keydown', async event => {
+      if (event.target.closest('input, textarea, select, button, #agent-terminals')) return;
+      const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+      if (!['a', 'd', 'w', 's', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(key)) return;
+      const hasActiveHuman = terminalSessions.some(session =>
+        session.kind === 'human' && session.status === 'running'
+      );
+      if (!hasActiveHuman) return;
+
+      const now = performance.now();
+      if (now - lastHumanControlAt < humanControlInterval) {
+        event.preventDefault();
+        return;
+      }
+      lastHumanControlAt = now;
+      event.preventDefault();
+      try {
+        await launcherRequest('/api/control', { key });
+      } catch (error) {
+        launcherStatus.textContent = error.message;
+      }
+    });
+
+    loadAgentProfiles().catch(error => {
+      launcherStatus.textContent = `Local launcher unavailable: ${error.message}. Start it with python run_viewer.py.`;
+    });
+    setInterval(() => {
+      refreshLauncherState().catch(error => {
+        launcherStatus.textContent = `Local companion unavailable: ${error.message}`;
+      });
+    }, 500);
+
+    clear_canvas();
+    const canvas = document.getElementById("myCanvas");
+    const ctx = canvas.getContext("2d");
+    ctx.transform(1, 0, 0, -1, 0, canvas.height);
+
+    //draw_scene("((:RECT 5.78 23.74 16.00 1.00 0.3479 0)(:DISC 11.55 10.59 1.00 0)(:DIAMOND 40 10)(:PLATFORM 0 0 80 1)(:PLATFORM 0 39 80 40)(:PLATFORM 0 1 1 40)(:PLATFORM 79 1 80 40)(:PLATFORM 1 20 30 21)(:PLATFORM 35 20 79 21))");
+  </script>
+
+</body>
+
+</html>
