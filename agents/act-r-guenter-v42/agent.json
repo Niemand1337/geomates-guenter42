@@ -1,5 +1,5 @@
 {
-  "name": "ACT-R dummy",
+  "name": "ACT-R Guenter-v42",
   "command": "sbcl",
   "args": [
     "--load",
@@ -7,7 +7,7 @@
     "--load",
     "act-r-experiment.lisp",
     "--eval",
-    "(load-act-r-model \"model-dummy.lisp\")"
+    "(load-act-r-model \"model-guenter-v42.lisp\")"
   ],
   "requires": [
     "${GEOMATES_ACTR_HOME}/load-act-r.lisp"
